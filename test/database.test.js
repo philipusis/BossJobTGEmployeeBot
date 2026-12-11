@@ -226,3 +226,69 @@ test('real child SIGTERM finishes in-flight persistence and releases session loc
     const leader=await leadership(f.db,botId,()=>{}); leader.close();
   } finally {if(child.exitCode===null) child.kill('SIGKILL'); await f.close();}
 });
+
+async function assignedEvent(db,e,r,sender=botId) {
+  return (await db.query(`INSERT INTO notifications(bot_id,recipient_chat_id,event_key,request_id,executor_id,payload)
+    VALUES($1,$2,$3,$4,$5,'{"v":1,"type":"request_assigned"}') ON CONFLICT(event_key) DO NOTHING RETURNING *`,
+  [sender,e.telegram_user_id,`${sender}:${e.telegram_user_id}:request-assigned:${r.id}:${e.id}`,r.id,e.id])).rows[0];
+}
+test('request_assigned v1 delivers all current request details using executor sender; admin outbox untouched',async t=>{
+  const {db}=await fixture(t), e=await addExecutor(db,101,true), r=await addRequest(db,e);
+  await db.query('UPDATE requests SET client_username=$2,client_email=$3,client_comment=$4 WHERE id=$1',
+    [r.id,'Client_test','all@example.com','Позвоните вечером']);
+  await db.query('UPDATE services SET active=false WHERE id=$1',[r.service_id]);
+  const row=await assignedEvent(db,e,r); await assignedEvent(db,e,r);
+  const foreign=await assignedEvent(db,e,r,settings.adminBotId);
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM notifications')).rows[0].n,2);
+  let calls=0;
+  await sendNext({db,botId,settings,api:{async call(method,params){
+    calls++; assert.equal(method,'sendMessage'); assert.equal(params.chat_id,'101');
+    assert.match(params.text,/^Вам назначен новый запрос\./);
+    for(const text of ['Client_test','+79991234567','all@example.com','Позвоните вечером']) assert.ok(params.text.includes(text));
+    assert.ok(params.text.length<=4096); return {message_id:123};
+  }}});
+  assert.equal(calls,1);
+  const sent=(await db.query('SELECT * FROM notifications WHERE id=$1',[row.id])).rows[0];
+  assert.equal(sent.status,'sent'); assert.equal(sent.telegram_message_id,'123');
+  assert.equal((await db.query('SELECT * FROM notifications WHERE id=$1',[foreign.id])).rows[0].attempts,0);
+  await sendNext({db,botId,settings,api:{call(){assert.fail('Sent event must not be sent again');}}});
+});
+test('assignment sender rejects inactive/wrong recipient, changed assignment and malformed contract without leaking client data',async t=>{
+  const {db}=await fixture(t), e=await addExecutor(db,101,true), other=await addExecutor(db,102,true), r=await addRequest(db,e);
+  const row=await assignedEvent(db,e,r);
+  for(const patch of [{request_id:null},{executor_id:null},{recipient_chat_id:-1},{payload:{v:2,type:'request_assigned'}},
+    {payload:{v:1,type:'unknown'}},{request_id:'invalid'}]) {
+    await assert.rejects(notificationMessage(db,{...row,...patch}),error=>error.permanent && error.code==='INVALID_PAYLOAD');
+  }
+  for(const patch of [{executor_id:other.id},{recipient_chat_id:'102'},{request_id:'9223372036854775807'}]) {
+    await assert.rejects(notificationMessage(db,{...row,...patch}),error=>error.permanent && error.code==='REQUEST_UNAVAILABLE' && !error.message.includes('7999'));
+  }
+  await db.query('UPDATE executors SET active=false WHERE id=$1',[e.id]);
+  await sendNext({db,botId,settings,api:{call(){assert.fail('Inactive executor must not receive client data');}}});
+  let saved=(await db.query('SELECT * FROM notifications WHERE id=$1',[row.id])).rows[0];
+  assert.equal(saved.status,'failed'); assert.equal(saved.last_error,'REQUEST_UNAVAILABLE');
+  await db.query('UPDATE executors SET active=true WHERE id=$1',[e.id]);
+  for(const assigned of [null,other.id]) {
+    await db.query('UPDATE requests SET executor_id=$2 WHERE id=$1',[r.id,assigned]);
+    await assert.rejects(notificationMessage(db,row),error=>error.permanent && error.code==='REQUEST_UNAVAILABLE');
+  }
+});
+test('assignment retry_after and lease recovery survive restart, recheck access on retry; 403 is final',async t=>{
+  const {db}=await fixture(t), e=await addExecutor(db,101,true), r=await addRequest(db,e), row=await assignedEvent(db,e,r);
+  const old=await claimNotification(db,botId,120);
+  await db.query("UPDATE notifications SET locked_until=now()-interval '1 second' WHERE id=$1",[row.id]);
+  await recover(db,botId);
+  let calls=0;
+  const api={async call(){calls++; throw new TelegramError(429,60);}};
+  assert.equal(await sendNext({db,botId,settings,api}),60000);
+  assert.ok(await sendNext({db,botId,settings,api})>0); assert.equal(calls,1);
+  await db.query('UPDATE notifications SET next_attempt_at=now() WHERE id=$1',[row.id]);
+  await db.query('UPDATE executors SET active=false WHERE id=$1',[e.id]);
+  await sendNext({db,botId,settings,api}); assert.equal(calls,1);
+  const failed=(await db.query('SELECT * FROM notifications WHERE id=$1',[row.id])).rows[0];
+  assert.equal(failed.status,'failed'); assert.equal(failed.last_error,'REQUEST_UNAVAILABLE');
+  await db.query('UPDATE executors SET active=true WHERE id=$1',[e.id]);
+  const next=await addRequest(db,e); const nextRow=await assignedEvent(db,e,next);
+  await sendNext({db,botId,settings,api:{call:async()=>{throw new TelegramError(403);}}});
+  assert.equal((await db.query('SELECT status FROM notifications WHERE id=$1',[nextRow.id])).rows[0].status,'failed');
+});

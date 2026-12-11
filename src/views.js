@@ -1,6 +1,6 @@
 export const button = (text,callback_data) => ({text,callback_data});
 export const keyboard = rows => ({inline_keyboard:rows});
-const cut = value => String(value).slice(0,600);
+const cut = (value, limit = 600) => String(value).slice(0,limit);
 export const menu = (e, prefix = '') => ({ text: prefix + (e ? (e.active ? 'Личный кабинет исполнителя' : 'Рабочие функции недоступны. Обратитесь к администратору.') : 'Для регистрации откройте ссылку-приглашение администратора.'),
   reply_markup:keyboard(e ? [[button('Моя карточка','card')],...(e.active ? [[button('Мои заявки','list:0')]] : [])] : []) });
 export function cardView(e) {
@@ -23,6 +23,8 @@ export function listView(rows,page) {
   return {text:`Мои заявки · страница ${page+1}${rows.length?'':'\nЗаявок на этой странице нет.'}`,reply_markup:keyboard(keys)};
 }
 export function requestView(r) {
-  return {text:`Заявка №${r.id}\nСоздана: ${new Date(r.created_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} (МСК)\nУслуга: ${cut(r.title)}\nКлиент: ${cut(r.client_name)}\nКонтакт: ${cut(r.client_username?'@'+r.client_username:r.client_phone || r.client_email)}`,
+  const contacts = [r.client_username && `Telegram: @${r.client_username}`, r.client_phone && `Телефон: ${r.client_phone}`,
+    r.client_email && `Email: ${r.client_email}`].filter(Boolean).join('\n');
+  return {text:`Запрос №${r.id}\nСоздан: ${new Date(r.created_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} (МСК)\nУслуга: ${cut(r.title,200)}\nКлиент: ${cut(r.client_name,200)}\n${contacts}${r.client_comment ? '\nКомментарий: '+r.client_comment : ''}`,
     reply_markup:keyboard([[button('К списку','list:0'),button('Меню','menu')]])};
 }

@@ -5,9 +5,28 @@ import { claimNotification, finishNotification, failNotification } from './queue
 import { logger, safeCode } from './logger.js';
 import { retryMs } from './telegram.js';
 
+const permanent = code => Object.assign(new Error(code), { code, permanent: true });
+const validId = value => /^[1-9]\d{0,18}$/.test(String(value)) && BigInt(value) <= 9223372036854775807n;
 export async function notificationMessage(db,row) {
   const p=row.payload;
-  if(p?.v!==1 || p.type!=='executor_reply') throw Object.assign(new Error('Некорректное уведомление'),{code:'INVALID_PAYLOAD',permanent:true});
+  if(p?.v!==1) throw permanent('INVALID_PAYLOAD');
+  if(p.type==='request_assigned') {
+    if(!validId(row.request_id) || !validId(row.executor_id) || !validId(row.recipient_chat_id)) throw permanent('INVALID_PAYLOAD');
+    try {
+      return await transaction(db, async tx => {
+        // Re-read recipient access and assignment for every delivery attempt.
+        // The public payload contains no client data or arbitrary message text.
+        const request = await requestCard(tx,row.recipient_chat_id,row.request_id);
+        if(String(request.executor_id)!==String(row.executor_id)) throw permanent('REQUEST_UNAVAILABLE');
+        const card = requestView(request);
+        return { ...card, text: `Вам назначен новый запрос.\n\n${card.text}` };
+      });
+    } catch(error) {
+      if(error instanceof UserError) throw permanent('REQUEST_UNAVAILABLE');
+      throw error;
+    }
+  }
+  if(p.type!=='executor_reply') throw permanent('INVALID_PAYLOAD');
   // Delayed replies contain only references, never a stale client's contact.
   try {
     if(p.view==='request') return await transaction(db,async tx=>requestView(await requestCard(tx,row.recipient_chat_id,p.requestId)));
