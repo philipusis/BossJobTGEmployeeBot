@@ -16,10 +16,11 @@ import { run } from '../src/app.js';
 import { createLogger,setLogger } from '../src/logger.js';
 
 setLogger(createLogger('silent'));
-const settings={adminBotId:'700002',recipient:'800001',workerInterval:10,leaseSeconds:120,notificationInterval:1100};
+const adminRecipient='800001';
+const settings={adminBotId:'700002',workerInterval:10,leaseSeconds:120,notificationInterval:1100};
 const botId='700001';
 async function fixture(t,options) {const f=await localDatabase(options); t.after(()=>f.close()); return f;}
-async function admin(db) {await db.query("INSERT INTO admins(telegram_user_id,name) VALUES($1,'Администратор') ON CONFLICT DO NOTHING",[settings.recipient]);}
+async function admin(db) {await db.query("INSERT INTO admins(telegram_user_id,name,notify_executor_registrations) VALUES($1,'Администратор',true) ON CONFLICT DO NOTHING",[adminRecipient]);}
 async function invite(db,token=randomUUID(),kind='executor') {
   await db.query('INSERT INTO invitations(kind,token_hash) VALUES($1,$2)',[kind,hashToken(token)]); return token;
 }
@@ -37,8 +38,8 @@ test('registration: only confirmation consumes invitation; notification contract
   const e=await transaction(db,tx=>register(tx,hashToken(token),{id:101,username:'ivan'},profile,settings));
   assert.equal(e.active,false); assert.equal(e.telegram_username,'ivan');
   const n=(await db.query('SELECT * FROM notifications')).rows[0];
-  assert.equal(n.bot_id,settings.adminBotId); assert.equal(n.recipient_chat_id,settings.recipient);
-  assert.equal(n.event_key,`${settings.adminBotId}:${settings.recipient}:executor-registered:${e.id}`);
+  assert.equal(n.bot_id,settings.adminBotId); assert.equal(n.recipient_chat_id,adminRecipient);
+  assert.equal(n.event_key,`${settings.adminBotId}:${adminRecipient}:executor-registered:${e.id}`);
   assert.deepEqual(n.payload,{v:1,type:'executor_registered'}); assert.equal(n.executor_id,e.id); assert.equal(n.request_id,null); assert.equal(n.status,'pending');
   const i=(await db.query('SELECT * FROM invitations')).rows[0]; assert.equal(i.used_by_telegram_user_id,'101'); assert.ok(i.used_at);
   const same=await transaction(db,tx=>register(tx,hashToken(token),{id:101},{name:'Changed'},settings));
@@ -58,9 +59,8 @@ test('concurrent use: one invitation/two users; two invitations/one user; kind c
   assert.equal((await db.query('SELECT count(*)::int AS n FROM invitations WHERE used_by_telegram_user_id=113')).rows[0].n,1);
   const wrong=await invite(db,randomUUID(),'admin'); await assert.rejects(transaction(db,tx=>register(tx,hashToken(wrong),{id:114},profile,settings)));
 });
-test('registration rollback if admin inactive or outbox INSERT fails',async t=>{
+test('registration rollback if outbox INSERT fails',async t=>{
   const {db}=await fixture(t); const token=await invite(db);
-  await assert.rejects(transaction(db,tx=>register(tx,hashToken(token),{id:101},profile,settings)),/Получатель/);
   await admin(db);
   await db.query(`CREATE FUNCTION reject_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture failure'; END $$;
     CREATE TRIGGER reject_event BEFORE INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION reject_event()`);
@@ -291,4 +291,57 @@ test('assignment retry_after and lease recovery survive restart, recheck access 
   const next=await addRequest(db,e); const nextRow=await assignedEvent(db,e,next);
   await sendNext({db,botId,settings,api:{call:async()=>{throw new TelegramError(403);}}});
   assert.equal((await db.query('SELECT status FROM notifications WHERE id=$1',[nextRow.id])).rows[0].status,'failed');
+});
+
+test('registration notifies only active registration subscribers; request subscription is independent; retry never adds events',async t=>{
+  const {db}=await fixture(t); await admin(db);
+  await db.query(`INSERT INTO admins(telegram_user_id,name,active,notify_new_requests,notify_executor_registrations) VALUES
+    (800002,'Second',true,true,true),(800003,'Inactive',false,true,true),(800005,'Requests only',true,true,false)`);
+  const token=await invite(db);
+  const created=await transaction(db,tx=>register(tx,hashToken(token),{id:901},profile,settings));
+  const events=(await db.query('SELECT * FROM notifications ORDER BY recipient_chat_id')).rows;
+  assert.deepEqual(events.map(n=>n.recipient_chat_id),[adminRecipient,'800002']);
+  for(const n of events) {
+    assert.equal(n.event_key,`${settings.adminBotId}:${n.recipient_chat_id}:executor-registered:${created.id}`);
+    assert.deepEqual(n.payload,{v:1,type:'executor_registered'});
+  }
+  await db.query("INSERT INTO admins(telegram_user_id,name) VALUES(800004,'New admin')");
+  await transaction(db,tx=>register(tx,hashToken(token),{id:901},profile,settings));
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM notifications')).rows[0].n,2);
+});
+test('failure for one registration recipient rolls back executor, invitation consumption and all events',async t=>{
+  const {db}=await fixture(t); await admin(db);
+  await db.query("INSERT INTO admins(telegram_user_id,name,notify_executor_registrations) VALUES(800002,'Second',true)");
+  await db.query('ALTER TABLE notifications ADD CONSTRAINT test_recipient_failure CHECK(recipient_chat_id<>800002)');
+  const token=await invite(db);
+  await assert.rejects(transaction(db,tx=>register(tx,hashToken(token),{id:902},profile,settings)));
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM executors')).rows[0].n,0);
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM notifications')).rows[0].n,0);
+  assert.equal((await db.query('SELECT used_at FROM invitations')).rows[0].used_at,null);
+  await db.query('ALTER TABLE notifications DROP CONSTRAINT test_recipient_failure');
+  await transaction(db,tx=>register(tx,hashToken(token),{id:902},profile,settings));
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM notifications')).rows[0].n,2);
+});
+
+test('zero registration subscribers still saves executor and consumes invitation without admin events',async t=>{
+  const {db}=await fixture(t);
+  await db.query(`INSERT INTO admins(telegram_user_id,name,active,notify_new_requests,notify_executor_registrations) VALUES
+    (800010,'Requests only',true,true,false),(800011,'Inactive subscriber',false,false,true)`);
+  const token=await invite(db);
+  const created=await transaction(db,tx=>register(tx,hashToken(token),{id:903},profile,settings));
+  assert.equal(created.active,false);
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM notifications')).rows[0].n,0);
+  assert.ok((await db.query('SELECT used_at FROM invitations')).rows[0].used_at);
+});
+test('executor startup applies 003/004 once under shared lock; migration failure rolls back',async t=>{
+  const {db,schema}=await fixture(t);
+  await db.query('ALTER TABLE admins DROP COLUMN notify_executor_registrations');
+  const sql=readFileSync(new URL('../sql/004_executor_registration_subscriptions.sql',import.meta.url),'utf8');
+  await assert.rejects(ensureSchema(db,{readExecutorMigration:()=>sql.replace('COMMIT;','SELECT 1/0;\nCOMMIT;')}));
+  assert.equal((await db.query("SELECT FROM information_schema.columns WHERE table_schema=$1 AND table_name='admins' AND column_name='notify_executor_registrations'",[schema])).rowCount,0);
+  await db.query('ALTER TABLE admins DROP COLUMN notify_new_requests');
+  assert.deepEqual((await Promise.all([ensureSchema(db),ensureSchema(db)])).sort(),[false,true]);
+  await db.query("INSERT INTO admins(telegram_user_id,name,notify_executor_registrations) VALUES(800020,'Subscriber',true)");
+  assert.equal(await ensureSchema(db),false);
+  assert.deepEqual((await db.query('SELECT notify_new_requests,notify_executor_registrations FROM admins')).rows,[{notify_new_requests:false,notify_executor_registrations:true}]);
 });

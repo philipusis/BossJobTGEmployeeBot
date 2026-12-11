@@ -46,14 +46,16 @@ export async function register(db, hash, user, draft, settings) {
   const name = validateField('name', draft.name);
   const phone = draft.phone == null ? null : validateField('phone', draft.phone);
   const email = draft.email == null ? null : validateField('email', draft.email);
-  const admin = await db.query('SELECT id FROM admins WHERE telegram_user_id=$1 AND active FOR SHARE', [settings.recipient]);
-  if (!admin.rowCount) throw new UserError('Получатель заявки пока недоступен. Сообщите администратору и повторите подтверждение позже.');
+  const { rows: admins } = await db.query(`SELECT telegram_user_id FROM admins
+    WHERE active AND notify_executor_registrations ORDER BY id FOR SHARE`);
   const { rows: [created] } = await db.query(`INSERT INTO executors (telegram_user_id,telegram_username,name,phone,email,active)
     VALUES ($1,$2,$3,$4,$5,false) RETURNING *`, [user.id, user.username || null, name, phone, email]);
   await db.query('UPDATE invitations SET used_at=now(),used_by_telegram_user_id=$2 WHERE id=$1', [invite.id, user.id]);
   await db.query(`INSERT INTO notifications (bot_id,recipient_chat_id,event_key,executor_id,payload)
-    VALUES ($1,$2,$3,$4,'{"v":1,"type":"executor_registered"}'::jsonb) ON CONFLICT(event_key) DO NOTHING`,
-  [settings.adminBotId, settings.recipient, `${settings.adminBotId}:${settings.recipient}:executor-registered:${created.id}`, created.id]);
+    SELECT $1::bigint,recipient,$1::text||':'||recipient::text||':executor-registered:'||$3::text,
+      $3::bigint,'{"v":1,"type":"executor_registered"}'::jsonb
+    FROM unnest($2::bigint[]) AS recipient ON CONFLICT(event_key) DO NOTHING`,
+  [settings.adminBotId, admins.map(admin => admin.telegram_user_id), created.id]);
   return created;
 }
 export async function card(db, userId, lock = false) {

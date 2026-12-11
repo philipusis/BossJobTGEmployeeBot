@@ -12,7 +12,7 @@ const env={...process.env};
 for(const key of ['DATABASE_URL','DATABASE_SSL_MODE','DATABASE_CA_FILE','TEST_WINDOWS_PG_HOST','TEST_LOCAL_DB_CONFIRMED']) {
   if(env[key]===undefined && local[key]!==undefined) env[key]=local[key];
 }
-env.EXECUTOR_BOT_TOKEN='700001:fake'; env.ADMIN_BOT_TELEGRAM_ID='700002'; env.ADMIN_NOTIFICATION_TELEGRAM_ID='800001';
+env.EXECUTOR_BOT_TOKEN='700001:fake'; env.ADMIN_BOT_TELEGRAM_ID='700002';
 delete env.NODE_PATH;
 const npm=process.platform==='win32'?'npm.cmd':'npm';
 try {

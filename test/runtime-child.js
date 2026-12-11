@@ -3,7 +3,7 @@ import { localSettings } from './local-db.js';
 import { createDatabase } from '../src/db.js';
 import { run } from '../src/app.js';
 import { setLogger,createLogger } from '../src/logger.js';
-const settings={...localSettings(),adminBotId:'700002',recipient:'800001',workerInterval:20,leaseSeconds:120,notificationInterval:1100};
+const settings={...localSettings(),adminBotId:'700002',workerInterval:20,leaseSeconds:120,notificationInterval:1100};
 setLogger(createLogger('silent'));
 const stop=new AbortController(); process.once('SIGTERM',()=>stop.abort());
 let received=false;

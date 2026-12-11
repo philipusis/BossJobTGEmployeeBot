@@ -12,8 +12,7 @@ export function loadLocalEnv(env = process.env, file = new URL('../.env', import
 export function config(env = process.env, { databaseOnly = false } = {}) {
   const token = env.EXECUTOR_BOT_TOKEN || env.BOT_TOKEN;
   const required = { DATABASE_URL: env.DATABASE_URL, ...(!databaseOnly ? {
-    EXECUTOR_BOT_TOKEN: token, ADMIN_BOT_TELEGRAM_ID: env.ADMIN_BOT_TELEGRAM_ID,
-    ADMIN_NOTIFICATION_TELEGRAM_ID: env.ADMIN_NOTIFICATION_TELEGRAM_ID } : {}) };
+    EXECUTOR_BOT_TOKEN: token, ADMIN_BOT_TELEGRAM_ID: env.ADMIN_BOT_TELEGRAM_ID } : {}) };
   const missing = Object.keys(required).filter(k => !required[k]?.trim());
   if (missing.length) throw new ConfigError(`Заполните обязательные настройки: ${missing.join(', ')}`);
   let url;
@@ -25,7 +24,7 @@ export function config(env = process.env, { databaseOnly = false } = {}) {
   catch { throw new ConfigError('DATABASE_URL: некорректное URL-кодирование'); }
   if (!databaseOnly) {
     if (!/^\d+:[\w-]+$/.test(token)) throw new ConfigError('Некорректный EXECUTOR_BOT_TOKEN');
-    for (const name of ['ADMIN_BOT_TELEGRAM_ID', 'ADMIN_NOTIFICATION_TELEGRAM_ID']) {
+    for (const name of ['ADMIN_BOT_TELEGRAM_ID']) {
       if (!/^[1-9]\d{0,15}$/.test(env[name]) || !Number.isSafeInteger(Number(env[name]))) throw new ConfigError(`Некорректный ${name}`);
     }
   }
@@ -46,7 +45,7 @@ export function config(env = process.env, { databaseOnly = false } = {}) {
   }
   const logLevel = env.LOG_LEVEL || 'info';
   if (!['debug', 'info', 'warn', 'error', 'silent'].includes(logLevel)) throw new ConfigError('LOG_LEVEL: debug, info, warn, error, silent');
-  return { token, adminBotId: env.ADMIN_BOT_TELEGRAM_ID, recipient: env.ADMIN_NOTIFICATION_TELEGRAM_ID, logLevel,
+  return { token, adminBotId: env.ADMIN_BOT_TELEGRAM_ID, logLevel,
     pollTimeout: integer('POLL_TIMEOUT_SECONDS', 30, 30, 30),
     httpTimeout: integer('TELEGRAM_HTTP_TIMEOUT_MS', 40000, 35000, 60000),
     workerInterval: integer('WORKER_INTERVAL_MS', 500, 10, 10000),

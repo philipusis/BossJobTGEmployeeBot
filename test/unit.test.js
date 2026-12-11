@@ -10,7 +10,7 @@ import { createLogger,safeCode } from '../src/logger.js';
 import { Poller } from '../src/polling.js';
 import { Telegram,TelegramError,retryMs } from '../src/telegram.js';
 
-const env={DATABASE_URL:'postgresql://test:p%40ss@127.0.0.1:5432/jobstgbot',EXECUTOR_BOT_TOKEN:'123:fake',ADMIN_BOT_TELEGRAM_ID:'456',ADMIN_NOTIFICATION_TELEGRAM_ID:'789'};
+const env={DATABASE_URL:'postgresql://test:p%40ss@127.0.0.1:5432/jobstgbot',EXECUTOR_BOT_TOKEN:'123:fake',ADMIN_BOT_TELEGRAM_ID:'456'};
 test('config: required names, URL, TLS verification, exact polling, IDs, fallback',()=>{
   assert.throws(()=>config({}),/EXECUTOR_BOT_TOKEN/);
   const c=config(env); assert.equal(c.db.ssl.rejectUnauthorized,true); assert.equal(c.pollTimeout,30); assert.ok(c.httpTimeout>30000);
