@@ -43,13 +43,20 @@ export async function register(db, hash, user, draft, settings) {
   const existing = await executor(db, user.id, true);
   if (existing) return existing; // Never reactivate, consume another invite or rewrite services.
   const invite = await invitation(db, hash, true);
-  const name = validateField('name', draft.name);
-  const phone = draft.phone == null ? null : validateField('phone', draft.phone);
-  const email = draft.email == null ? null : validateField('email', draft.email);
   const { rows: admins } = await db.query(`SELECT telegram_user_id FROM admins
     WHERE active AND notify_executor_registrations ORDER BY id FOR SHARE`);
-  const { rows: [created] } = await db.query(`INSERT INTO executors (telegram_user_id,telegram_username,name,phone,email,active)
-    VALUES ($1,$2,$3,$4,$5,false) RETURNING *`, [user.id, user.username || null, name, phone, email]);
+  let created;
+  if (invite.executor_id) {
+    ({ rows: [created] } = await db.query(`UPDATE executors SET telegram_user_id=$2, telegram_username=$3
+      WHERE id=$1 AND telegram_user_id IS NULL RETURNING *`, [invite.executor_id, user.id, user.username || null]));
+    if (!created) throw new UserError('Исполнитель уже принял приглашение.');
+  } else {
+    const name = validateField('name', draft.name);
+    const phone = draft.phone == null ? null : validateField('phone', draft.phone);
+    const email = draft.email == null ? null : validateField('email', draft.email);
+    ({ rows: [created] } = await db.query(`INSERT INTO executors (telegram_user_id,telegram_username,name,phone,email,active)
+      VALUES ($1,$2,$3,$4,$5,false) RETURNING *`, [user.id, user.username || null, name, phone, email]));
+  }
   await db.query('UPDATE invitations SET used_at=now(),used_by_telegram_user_id=$2 WHERE id=$1', [invite.id, user.id]);
   await db.query(`INSERT INTO notifications (bot_id,recipient_chat_id,event_key,executor_id,payload)
     SELECT $1::bigint,recipient,$1::text||':'||recipient::text||':executor-registered:'||$3::text,

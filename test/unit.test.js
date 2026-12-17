@@ -74,9 +74,9 @@ test('Telegram transport, timeouts, safe error, retry_after',async()=>{
 
 test('request card displays every contact and optional comment within Telegram limit',()=>{
   const r={id:1,created_at:'2026-12-11T12:00:00Z',title:'Р'.repeat(200),client_name:'К'.repeat(200),
-    client_username:'Client_test',client_phone:'+79991234567',client_email:'test@example.com',client_comment:'🛠'.repeat(1500)};
+    client_username:'Client_test',client_phone:'+79991234567',client_email:'test@example.com',client_comment:'🛠'.repeat(3000)};
   const text=requestView(r).text;
   for(const field of ['client_username','client_phone','client_email','client_comment']) assert.ok(text.includes(r[field]));
-  assert.ok(text.length<=4096);
+  assert.ok([...text].length<=4096);
   assert.ok(!requestView({...r,client_comment:undefined,client_phone:null,client_username:null}).text.includes('Комментарий'));
 });

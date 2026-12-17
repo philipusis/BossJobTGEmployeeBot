@@ -4,7 +4,7 @@
 
 | Поле | Контракт |
 | --- | --- |
-| `bot_id` | Telegram ID админского бота из `ADMIN_BOT_TELEGRAM_ID`; в документации административного репозитория настройка производителя называется `ADMIN_TELEGRAM_BOT_ID` |
+| `bot_id` | Telegram ID админского бота из `ADMIN_BOT_TELEGRAM_ID` |
 | `recipient_chat_id` | telegram_user_id активного admins с notify_executor_registrations=true; по одному событию каждому подписчику |
 | `event_key` | `<bot_id>:<recipient_chat_id>:executor-registered:<executor_id>`, стабилен при повторе |
 | `executor_id` | Обязательный FK нового исполнителя |

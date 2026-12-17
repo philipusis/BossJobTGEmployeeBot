@@ -1,12 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { localDatabase } from './local-db.js';
 import { createDatabase,transaction,leadership } from '../src/db.js';
-import { ensureSchema } from '../src/schema.js';
+import { checkSchema } from '../src/schema.js';
 import { hashToken,register,executor,card,saveCard,requests,requestCard } from '../src/domain.js';
 import { persistBatch,claimUpdate,processUpdate,failUpdate,recover,enqueueReply,claimNotification } from '../src/queues.js';
 import { Handlers } from '../src/handlers.js';
@@ -48,6 +47,31 @@ test('registration: only confirmation consumes invitation; notification contract
   assert.equal((await db.query('SELECT count(*)::int AS n FROM notifications')).rows[0].n,1);
   const next=await invite(db); await transaction(db,tx=>register(tx,hashToken(next),{id:101},profile,settings));
   assert.equal((await db.query('SELECT used_at FROM invitations WHERE token_hash=$1',[hashToken(next)])).rows[0].used_at,null);
+});
+test('targeted start claims the prepared profile only once across multiple invitations', async t => {
+  const { db } = await fixture(t);
+  await admin(db);
+  const { rows: [prepared] } = await db.query("INSERT INTO executors(name,phone,active) VALUES('Анна','1234567',true) RETURNING *");
+  const handler = new Handlers({ botId, settings });
+  const start = async (id, seq) => {
+    const raw = await invite(db);
+    await db.query('UPDATE invitations SET executor_id=$1 WHERE token_hash=$2', [prepared.id, hashToken(raw)]);
+    const message = { chat: { id, type: 'private' }, from: { id }, text: `/start executor_${raw}` };
+    await persistBatch(db, botId, [{ update_id: seq, message }]);
+    const row = await claimUpdate(db, botId, 120);
+    await processUpdate(db, row, (tx, r) => handler.handle(tx, r));
+  };
+  await start(101, 1);
+  await start(102, 2);
+  const linked = await executor(db, 101);
+  assert.equal(linked.id, prepared.id);
+  assert.equal(linked.name, prepared.name);
+  assert.equal(linked.phone, prepared.phone);
+  assert.equal(linked.active, true);
+  assert.equal(await executor(db, 102), undefined);
+  assert.equal(handler.drafts.size, 0);
+  assert.equal((await db.query('SELECT id FROM invitations WHERE used_at IS NOT NULL')).rowCount, 1);
+  assert.equal((await db.query('SELECT id FROM notifications WHERE executor_id=$1', [prepared.id])).rowCount, 1);
 });
 test('concurrent use: one invitation/two users; two invitations/one user; kind check',async t=>{
   const {db}=await fixture(t); await admin(db); const token=await invite(db);
@@ -176,39 +200,37 @@ test('outbox own bot only, expired lease, temporary/permanent errors, retry_afte
   assert.equal((await db.query('SELECT status FROM notifications WHERE bot_id=$1 ORDER BY id DESC LIMIT 1',[botId])).rows[0].status,'failed');
   assert.equal(await claimNotification(db,botId,120),null);
 });
-test('empty schema init atomic; existing data untouched; exact SQL counts, concurrent init and leadership',async t=>{
-  const {db,settings:local,options}=await fixture(t,{empty:true});
-  let before=db.metrics.queries; assert.equal(await ensureSchema(db),true); assert.equal(db.metrics.queries-before,6);
-  await addExecutor(db); before=db.metrics.queries; assert.equal(await ensureSchema(db),false); assert.equal(db.metrics.queries-before,1);
+test('ready schema is checked with a single read and leadership excludes a second receiver',async t=>{
+  const {db,settings:local,options}=await fixture(t);
+  await addExecutor(db); const before=db.metrics.queries;
+  await checkSchema(db); assert.equal(db.metrics.queries-before,1);
   assert.equal((await executor(db,101)).name,'Исполнитель 101');
   const a=await leadership(db,botId,()=>{}); const second=createDatabase({...local.db,options});
   try {await assert.rejects(leadership(second,botId,()=>{}),e=>e.code==='ALREADY_RUNNING');} finally {a.close(); await second.end();}
 });
-test('concurrent initializers share admin lock; failed SQL rolls back all DDL',async t=>{
-  const {db,settings:local,options}=await fixture(t,{empty:true}); const other=createDatabase({...local.db,options});
-  try {
-    const results=await Promise.all([ensureSchema(db),ensureSchema(other)]); assert.equal(results.filter(Boolean).length,1);
-  } finally {await other.end();}
-  const broken=await fixture(t,{empty:true});
-  const sql=readFileSync(new URL('../sql/001_initial.sql',import.meta.url),'utf8');
-  await assert.rejects(ensureSchema(broken.db,{readSql:()=>sql.replace('COMMIT;','SELECT missing_column;\nCOMMIT;')}));
-  assert.equal((await broken.db.query('SELECT count(*)::int AS n FROM pg_class WHERE relnamespace=current_schema()::regnamespace')).rows[0].n,0);
-  assert.equal(await ensureSchema(broken.db),true);
-});
 test('refuses partial tables and foreign functions/types without changing them',async t=>{
   for(const ddl of ['CREATE TABLE services(id int)', 'CREATE FUNCTION marker() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$',"CREATE TYPE marker AS ENUM('a')"]) {
     const {db}=await fixture(t,{empty:true}); await db.query(ddl);
-    await assert.rejects(ensureSchema(db),e=>e.code==='SCHEMA_INCOMPLETE');
+    await assert.rejects(checkSchema(db),e=>e.code==='SCHEMA_INCOMPLETE');
   }
 });
-test('runtime ready: 2 calls existing, 7 empty; no startup sleep; API mock, no .env dependency',async()=>{
+test('ready schema starts normally and empty schema is rejected before Telegram',async()=>{
   for(const empty of [false,true]) {
     const f=await localDatabase({empty}); const stop=new AbortController(); let ready;
     const methods=[];
     const api={call:async(method,params)=>{methods.push(method);if(method==='getMe')return {id:Number(botId)};if(method==='deleteWebhook'){assert.equal(params.drop_pending_updates,false);return true;}return [];} };
     try {
-      await run({db:f.db,settings,api,signal:stop.signal,onReady:r=>{ready=r;stop.abort();}});
-      assert.equal(ready.queries,empty?7:2); assert.deepEqual(methods,['getMe','deleteWebhook']);
+      const start=run({db:f.db,settings,api,signal:stop.signal,onReady:r=>{ready=r;stop.abort();}});
+      if (empty) {
+        await assert.rejects(start, { code: 'SCHEMA_INCOMPLETE' });
+        assert.deepEqual(methods, []);
+        const inspect=createDatabase({...f.settings.db,options:f.options});
+        try { assert.equal((await inspect.query('SELECT count(*)::int AS n FROM pg_class WHERE relnamespace=current_schema()::regnamespace')).rows[0].n,0); }
+        finally { await inspect.end(); }
+        continue;
+      }
+      await start;
+      assert.equal(ready.queries,2); assert.deepEqual(methods,['getMe','deleteWebhook']);
       console.log(`ready ${empty?'empty':'existing'}: ${ready.queries} SQL calls, ${ready.duration_ms.toFixed(1)} ms`);
     } finally {await f.close({ended:true});}
   }
@@ -333,15 +355,9 @@ test('zero registration subscribers still saves executor and consumes invitation
   assert.equal((await db.query('SELECT count(*)::int AS n FROM notifications')).rows[0].n,0);
   assert.ok((await db.query('SELECT used_at FROM invitations')).rows[0].used_at);
 });
-test('executor startup applies 003/004 once under shared lock; migration failure rolls back',async t=>{
+test('executor rejects legacy subscriptions without migrating the table',async t=>{
   const {db,schema}=await fixture(t);
   await db.query('ALTER TABLE admins DROP COLUMN notify_executor_registrations');
-  const sql=readFileSync(new URL('../sql/004_executor_registration_subscriptions.sql',import.meta.url),'utf8');
-  await assert.rejects(ensureSchema(db,{readExecutorMigration:()=>sql.replace('COMMIT;','SELECT 1/0;\nCOMMIT;')}));
+  await assert.rejects(checkSchema(db), { code: 'SCHEMA_INCOMPLETE' });
   assert.equal((await db.query("SELECT FROM information_schema.columns WHERE table_schema=$1 AND table_name='admins' AND column_name='notify_executor_registrations'",[schema])).rowCount,0);
-  await db.query('ALTER TABLE admins DROP COLUMN notify_new_requests');
-  assert.deepEqual((await Promise.all([ensureSchema(db),ensureSchema(db)])).sort(),[false,true]);
-  await db.query("INSERT INTO admins(telegram_user_id,name,notify_executor_registrations) VALUES(800020,'Subscriber',true)");
-  assert.equal(await ensureSchema(db),false);
-  assert.deepEqual((await db.query('SELECT notify_new_requests,notify_executor_registrations FROM admins')).rows,[{notify_new_requests:false,notify_executor_registrations:true}]);
 });

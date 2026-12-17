@@ -16,7 +16,7 @@ env.EXECUTOR_BOT_TOKEN='700001:fake'; env.ADMIN_BOT_TELEGRAM_ID='700002';
 delete env.NODE_PATH;
 const npm=process.platform==='win32'?'npm.cmd':'npm';
 try {
-  for(const name of ['package.json','package-lock.json','.npmrc','.nvmrc','.node-version','.env.example','index.js','src','scripts','test','sql','docs','README.md']) cpSync(join(root,name),join(directory,name),{recursive:true});
+  for(const name of ['package.json','package-lock.json','.npmrc','.nvmrc','.node-version','.env.example','index.js','src','scripts','test','docs','README.md']) cpSync(join(root,name),join(directory,name),{recursive:true});
   if(existsSync(join(directory,'.env')) || existsSync(join(directory,'node_modules')) || existsSync(join(directory,'bots'))) throw new Error('Isolation failed');
   for(const args of [['ci','--ignore-scripts','--no-audit','--no-fund'],['run','check'],['test'],['run','test:db']]) {
     const r=spawnSync(npm,args,{cwd:directory,env,stdio:'inherit'});

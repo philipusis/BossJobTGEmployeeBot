@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 import { config,loadLocalEnv } from '../src/config.js';
 import { createDatabase } from '../src/db.js';
-import { ensureSchema } from '../src/schema.js';
+import { readFileSync } from 'node:fs';
 
 export function localSettings() {
   const env=loadLocalEnv();
@@ -21,7 +21,7 @@ export async function localDatabase({empty=false}={}) {
     const {rows:[s]}=await owner.query('SELECT version() AS version');
     if(!/Visual C\+\+|mingw|windows/i.test(s.version)) throw new Error('Сервер должен быть PostgreSQL Windows');
     await owner.query(`CREATE SCHEMA ${schema}`); created=true;
-    if(!empty) await ensureSchema(db);
+    if(!empty) await db.query(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8').replaceAll('public.', `"${schema}".`));
   } catch(e) {
     if(created) await owner.query(`DROP SCHEMA ${schema} CASCADE`);
     await db.end(); await owner.end(); throw Object.assign(new Error('Не удалось подготовить временную схему на локальной PostgreSQL Windows'),{code:e.code});

@@ -24,8 +24,11 @@ export class Handlers {
       const [action,arg,value]=String(cb?.data || '').split(':');
       if(!cb && u.invitationHash) {
         if(e) { draft=undefined; await reply(menu(e,'Вы уже зарегистрированы.\n')); }
-        else {
-          await invitation(db,u.invitationHash);
+        else if ((await invitation(db,u.invitationHash)).executor_id) {
+          const linked = await register(db,u.invitationHash,user,null,this.settings);
+          draft=undefined;
+          await reply(menu(linked,'Приглашение принято.\n'));
+        } else {
           draft={scenario:'registration',hash:u.invitationHash,nonce:randomBytes(6).toString('hex'),expires:Date.now()+1800000,field:'name',name:'',phone:null,email:null};
           await reply(prompt());
         }

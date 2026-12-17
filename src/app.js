@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { leadership } from './db.js';
-import { ensureSchema } from './schema.js';
+import { checkSchema } from './schema.js';
 import { Handlers } from './handlers.js';
 import { Poller } from './polling.js';
 import { recover,claimUpdate,processUpdate,failUpdate } from './queues.js';
@@ -18,7 +18,7 @@ export async function run({db,api,settings,signal,onReady=()=>{}}) {
   if(signal?.aborted) halt(); else signal?.addEventListener('abort',halt,{once:true});
   logger.info('starting');
   try {
-    await ensureSchema(db);
+    await checkSchema(db);
     let me, meAttempt=0;
     while(!stop.signal.aborted) {
       try { me=await api.call('getMe',{},stop.signal); break; }
