@@ -24,7 +24,7 @@ export function listView(rows,page) {
 }
 export function requestView(r) {
   const contacts = [r.client_username && `Telegram: @${r.client_username}`, r.client_phone && `Телефон: ${r.client_phone}`,
-    r.client_email && `Email: ${r.client_email}`].filter(Boolean).join('\n');
+    r.client_email && `Email: ${r.client_email}`].filter(Boolean).join('\n') || 'У клиента нет публичного контакта для связи.';
   return {text:`Запрос №${r.id}\nСоздан: ${new Date(r.created_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} (МСК)\nУслуга: ${cut(r.title,200)}\nКлиент: ${cut(r.client_name,200)}\n${contacts}${r.client_comment ? '\nКомментарий: '+r.client_comment : ''}`,
     reply_markup:keyboard([[button('К списку','list:0'),button('Меню','menu')]])};
 }

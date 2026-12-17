@@ -21,6 +21,9 @@ export class Handlers {
       reply_markup:keyboard([[button('❌ Отмена',`cancel:${draft.nonce}`)]])});
     try {
       const e=await executor(db,user.id);
+      if (e && e.telegram_username !== (user.username || null)) {
+        await db.query('UPDATE executors SET telegram_username=$2 WHERE id=$1', [e.id, user.username || null]);
+      }
       const [action,arg,value]=String(cb?.data || '').split(':');
       if(!cb && u.invitationHash) {
         if(e) { draft=undefined; await reply(menu(e,'Вы уже зарегистрированы.\n')); }
