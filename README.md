@@ -1,21 +1,21 @@
 # BossJobTGEmployeeBot — бот исполнителей JobsTGBot
 
-Самостоятельное приложение **Node.js 22.24.0**, JavaScript ESM без сборки, `pg 8.16.3`. Репозиторий: https://github.com/philipusis/BossJobTGEmployeeBot.git. Все зависимости, тесты, SQL и документация находятся здесь. Админский и будущий клиентский боты работают отдельными процессами с **общей PostgreSQL**; импорты их кода не используются.
+Самостоятельное приложение **Node.js 22.x**, JavaScript ESM без сборки, `pg 8.16.3`. Репозиторий: https://github.com/philipusis/BossJobTGEmployeeBot.git. Все зависимости, тесты, SQL и документация находятся здесь. Админский и будущий клиентский боты работают отдельными процессами с **общей PostgreSQL**; импорты их кода не используются.
 
 ## Установка и локальный запуск
 
 ```sh
 git clone https://github.com/philipusis/BossJobTGEmployeeBot.git
 cd BossJobTGEmployeeBot
-nvm install
-nvm use
+nvm install 22
+nvm use 22
 npm ci
 cp .env.example .env
 # Заполните .env
 npm start
 ```
 
-Node.js 24 не поддерживается этим проектом. `engines` и `.npmrc` ограничивают установку веткой 22.x; `.nvmrc`/`.node-version` фиксируют 22.24.0, как у админского бота. Точка входа — `index.js`. Приложение работает в foreground, пишет в stdout/stderr. Docker, сборка, HTTP-сервер и соседние репозитории не нужны.
+Node.js 24 не поддерживается этим проектом. `engines` и `.npmrc` ограничивают установку веткой 22.x. Точка входа — `index.js`. Приложение работает в foreground, пишет в stdout/stderr. Docker, сборка, HTTP-сервер и соседние репозитории не нужны.
 
 В основном проекте команды npm выполняются из `bots/executor`. Удобный запуск из корня: `./start-executor.sh`. Оболочка проверяет Node.js 22 и локальный `pg`, переходит в каталог бота и делает `exec node index.js`. Перед запуском прежний `bots/executor/logs/executor.log` удаляется; оба потока записываются в новый файл; просмотр: `tail -f bots/executor/logs/executor.log`. Сигналы и код завершения принадлежат Node-процессу.
 

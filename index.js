@@ -9,7 +9,7 @@ const stop=new AbortController();
 process.once('SIGINT',()=>stop.abort('SIGINT'));
 process.once('SIGTERM',()=>stop.abort('SIGTERM'));
 try {
-  if (process.versions.node.split('.')[0] !== '22') throw new ConfigError('Для запуска нужен Node.js 22. Активируйте версию из .nvmrc.');
+  if (process.versions.node.split('.')[0] !== '22') throw new ConfigError('Для запуска нужен Node.js 22.');
   const settings=config(loadLocalEnv());
   setLogger(createLogger(settings.logLevel));
   await run({db:createDatabase(settings.db),api:new Telegram(settings.token,settings.httpTimeout),settings,signal:stop.signal});
